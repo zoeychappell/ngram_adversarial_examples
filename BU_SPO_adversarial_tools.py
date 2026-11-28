@@ -150,6 +150,7 @@ def adversarial_paraphrase(input_text, true_y, grad_guide, tokenizer, dataset, d
     #                                                                      verbose=verbose)
 
     # PWWS
+    # This calculates ASR
     position_word_list, word_saliency_list = evaluate_word_saliency(doc, grad_guide, tokenizer, true_y, dataset, level)
     USE_score, perturbed_text, sub_word, sub_rate, NE_rate, change_tuple_list = PWWS(
         doc,

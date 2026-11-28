@@ -39,7 +39,7 @@ parser = argparse.ArgumentParser(
     description='Craft adversarial examples for a text classifier.')
 parser.add_argument('--clean_samples_cap',
                     help='Amount of clean(test) samples to fool',
-                    type=int, default=1000)
+                    type=int, default=1)
 parser.add_argument('-m', '--model',
                     help='The model of text classifier',
                     choices=['word_cnn', 'char_cnn', 'word_lstm', 'word_bdlstm'],

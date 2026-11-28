@@ -25,8 +25,12 @@ import numpy as np
 from unbuffered import Unbuffered
 # for Universal Sentence Encoder
 import tensorflow_hub as hub
-USE_module_url = "https://tfhub.dev/google/universal-sentence-encoder/4"
-USE_model = hub.load(USE_module_url)
+import kagglehub
+
+USE_path = kagglehub.model_download(
+    "google/universal-sentence-encoder/tensorFlow2/universal-sentence-encoder/2"
+)
+USE_model = hub.load(USE_path)
 # for Sentence Bert socre
 # from sentence_transformers import SentenceTransformer, util
 # embedder = SentenceTransformer('distilbert-base-nli-stsb-mean-tokens')
