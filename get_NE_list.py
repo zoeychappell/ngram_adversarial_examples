@@ -4,13 +4,14 @@ import numpy as np
 from config import config
 import copy
 import sys
-from read_files import split_imdb_files, split_yahoo_files, split_yahoo_csv_files, split_agnews_files
+# updated 
+from hownet_candidates.read_files import split_imdb_files
 import spacy
 import argparse
 import re
 from collections import Counter, defaultdict
-
-nlp = spacy.load('en')
+# Changed from en -> en_core_web_sm
+nlp = spacy.load('en_core_web_sm')
 parser = argparse.ArgumentParser('named entity recognition')
 parser.add_argument('-d', '--dataset',
                     help='Data set',
