@@ -23,7 +23,7 @@ import glove_utils
 # Changed to the csv file path
 IMDB_PATH = 'IMDB_Dataset.csv'
 MAX_VOCAB_SIZE = 50000
-GLOVE_PATH = 'hownet_candidates/glove.840B.300d/glove.840B.300d.txt'
+GLOVE_PATH = 'lin'
 
 if not os.path.exists('aux_files'):
 	os.mkdir('aux_files')
