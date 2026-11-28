@@ -11,7 +11,7 @@ import string
 import numpy as np
 from nltk import ngrams
 from collections import Counter
-from read_files import split_imdb_files
+from hownet_candidates.read_files import split_imdb_files
 import spacy
 
 nlp = spacy.load('en_core_web_sm')
