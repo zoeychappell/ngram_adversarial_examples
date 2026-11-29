@@ -400,10 +400,11 @@ def fool_text_classifier():
                 failed_perturbations += 1
 
                 print('{}. Failure.'.format(index))
-            print("DEBUG adv_y:", adv_y)
-            print("DEBUG adv_y type:", type(adv_y))
-            print("DEBUG adv_y shape:", np.asarray(adv_y).shape)
-            print("DEBUG true label:", np.argmax(y_test[index]))
+            # NOTE: Zoey added for debugging help
+            #print("DEBUG adv_y:", adv_y)
+            #print("DEBUG adv_y type:", type(adv_y))
+            #print("DEBUG adv_y shape:", np.asarray(adv_y).shape)
+            #print("DEBUG true label:", np.argmax(y_test[index]))
             text = adv_doc
 
             # Existing metric lists
