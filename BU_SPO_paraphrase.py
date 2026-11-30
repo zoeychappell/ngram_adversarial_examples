@@ -25,12 +25,8 @@ import numpy as np
 from unbuffered import Unbuffered
 # for Universal Sentence Encoder
 import tensorflow_hub as hub
-import kagglehub
-
-USE_path = kagglehub.model_download(
-    "google/universal-sentence-encoder/tensorFlow2/universal-sentence-encoder/2"
-)
-USE_model = hub.load(USE_path)
+USE_module_url = "https://tfhub.dev/google/universal-sentence-encoder/4"
+USE_model = hub.load(USE_module_url)
 # for Sentence Bert socre
 # from sentence_transformers import SentenceTransformer, util
 # embedder = SentenceTransformer('distilbert-base-nli-stsb-mean-tokens')
@@ -173,24 +169,56 @@ def _generate_synonym_candidates(token, token_position, rank_fn=None):
             candidates.append(candidate)
     return candidates
 
+from itertools import product, islice
+
+def _get_single_token_replacements(token, NE_tags, NE_candidates, use_NE=True):
+    '''Helper to get list of replacement strings for one token (NE or WordNet).'''
+    if use_NE and token.ent_type_ in NE_tags:
+        return [NE_candidates[token.ent_type_]]
+    cands = _generate_synonym_candidates(token=token, token_position=token.i)
+    return [c.candidate_word for c in cands]
+
+
+def _generate_ngram_candidates(doc, positions, NE_tags, NE_candidates, use_NE=True, max_candidates=50):
+    '''
+    Generate n-gram candidates for a tuple of adjacent positions (pos_1, ..., pos_n).
+    '''
+    rep_lists = []
+    for pos in positions:
+        reps = _get_single_token_replacements(doc[pos], NE_tags, NE_candidates, use_NE)
+        if not reps:
+            return []  # require every token in the n-gram to have a valid replacement
+        rep_lists.append(reps)
+
+    span = doc[positions[0]:positions[-1] + 1]
+    candidates = []
+    for word_tuple in islice(product(*rep_lists), max_candidates):
+        candidates.append(
+            SubstitutionCandidate(
+                token_position=positions,
+                similarity_rank=None,
+                original_token=span,
+                candidate_word=' '.join(word_tuple)
+            )
+        )
+    return candidates
+
 
 def _compile_perturbed_tokens(doc, accepted_candidates):
     '''
     Traverse the list of accepted candidates and do the token substitutions.
     '''
-    candidate_by_position = {}
+    word_by_position = {}
     for candidate in accepted_candidates:
-        candidate_by_position[candidate.token_position] = candidate
+        pos = candidate.token_position
+        if isinstance(pos, tuple):
+            words = candidate.candidate_word.replace('_', ' ').split(' ')
+            for p, w in zip(pos, words):
+                word_by_position[p] = w
+        else:
+            word_by_position[pos] = candidate.candidate_word.replace('_', ' ')
 
-    final_tokens = []
-    for position, token in enumerate(doc):
-        word = token.text
-        if position in candidate_by_position:
-            candidate = candidate_by_position[position]
-            word = candidate.candidate_word.replace('_', ' ')
-        final_tokens.append(word)
-
-    return final_tokens
+    return [word_by_position.get(position, token.text) for position, token in enumerate(doc)]
 
 
 def PWWS(
@@ -199,9 +227,10 @@ def PWWS(
         dataset,
         word_saliency_list=None,
         rank_fn=None,
-        heuristic_fn=None,  # Defined in adversarial_tools.py
-        halt_condition_fn=None,  # Defined in adversarial_tools.py
-        verbose=True):
+        heuristic_fn=None,
+        halt_condition_fn=None,
+        verbose=True,
+        n=2):  # <--- set n=1 (unigram), n=2 (bigram), n=3 (trigram), etc.
 
     # defined in Eq.(8)
     def softmax(x):
@@ -228,65 +257,55 @@ def PWWS(
     max_len = config.word_max_len[dataset]
     USE_score = np.nan
 
-    # for each word w_i in x, use WordNet to build a synonym set L_i
-    for (position, token, word_saliency, tag) in word_saliency_list:
-        if position >= max_len:
-            break
+    for idx in range(len(word_saliency_list) - n + 1):
+        window = word_saliency_list[idx:idx + n]
+        positions = tuple(item[0] for item in window)
 
-        candidates = []
-        if use_NE:
-            NER_tag = token.ent_type_
-            if NER_tag in NE_tags:
-                candidate = SubstitutionCandidate(position, 0, token, NE_candidates[NER_tag])
-                candidates.append(candidate)
-            else:
-                candidates = _generate_synonym_candidates(token=token, token_position=position, rank_fn=rank_fn)
-        else:
-            candidates = _generate_synonym_candidates(token=token, token_position=position, rank_fn=rank_fn)
+        # Ensure tokens are contiguous in the doc and within max_len
+        if positions[-1] >= max_len or positions[-1] - positions[0] != n - 1:
+            continue
 
+        candidates = _generate_ngram_candidates(
+            doc, positions, NE_tags, NE_candidates, use_NE=use_NE, max_candidates=50
+        )
         if len(candidates) == 0:
             continue
-        perturbed_text = perturbed_doc.text
 
-        # The substitute word selection method R(w_i;L_i) defined in Eq.(4)
         sorted_candidates = zip(map(partial(heuristic_fn, doc.text), candidates), candidates)
-        # Sorted according to the return value of heuristic_fn function, that is, \Delta P defined in Eq.(4)
         sorted_candidates = list(sorted(sorted_candidates, key=lambda t: t[0]))
-
-        # delta_p_star is defined in Eq.(5); substitute is w_i^*
         delta_p_star, substitute = sorted_candidates.pop()
 
-        # delta_p_star * word_saliency_array[position] equals H(x, x_i^*, w_i) defined in Eq.(7)
+        ngram_saliency = sum(word_saliency_array[p] for p in positions)
+        ngram_text = ' '.join(item[1].text for item in window)
+        ngram_tag = '_'.join(item[1].tag_ for item in window)
+
         substitute_tuple_list.append(
-            (position, token.text, substitute, delta_p_star * word_saliency_array[position], token.tag_))
+            (positions, ngram_text, substitute, delta_p_star * ngram_saliency, ngram_tag)
+        )
 
-    # sort all the words w_i in x in descending order based on H(x, x_i^*, w_i)
     sorted_substitute_tuple_list = sorted(substitute_tuple_list, key=lambda t: t[3], reverse=True)
-    # M = min(20, len(sorted_substitute_tuple_list))
-    # sorted_substitute_tuple_list = sorted_substitute_tuple_list[0:M]  # Xinghao sets M = 15
 
-    # replace w_i in x^(i-1) with w_i^* to craft x^(i)
-    NE_count = 0  # calculate how many NE used in a doc
+    NE_count = 0
     change_tuple_list = []
-    for (position, token, substitute, score, tag) in sorted_substitute_tuple_list:
-        # if score <= 0:
-        #     break
-        if nlp(token)[0].ent_type_ in NE_tags:
+    used_positions = set()
+
+    for (positions, token_str, substitute, score, tag) in sorted_substitute_tuple_list:
+        if any(p in used_positions for p in positions):
+            continue
+        used_positions.update(positions)
+
+        orig_tokens = nlp(token_str)
+        if any(t.ent_type_ in NE_tags for t in orig_tokens):
             NE_count += 1
-        change_tuple_list.append((position, token, substitute, score, tag))
+
+        change_tuple_list.append((positions, token_str, substitute, score, tag))
         perturbed_text = ' '.join(_compile_perturbed_tokens(perturbed_doc, [substitute]))
         perturbed_doc = nlp(perturbed_text)
         substitute_count += 1
+
         if halt_condition_fn(perturbed_text):
             original_text = ' '.join([token.text for token in doc])
             USE_score = USE_similarity(original_text, perturbed_text)
-            # USE_score = sentence_bert(doc.text, perturbed_text)
-            if verbose:
-                print("use", substitute_count, "substitution; use", NE_count, 'NE')
-            sub_rate = substitute_count / len(doc)
-            NE_rate = NE_count / substitute_count
-            return USE_score, perturbed_text, substitute_count, sub_rate, NE_rate, change_tuple_list
-
     if verbose:
         print("use", substitute_count, "substitution; use", NE_count, 'NE')
     sub_rate = substitute_count / len(doc)
